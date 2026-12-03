@@ -23,8 +23,12 @@ Kvrocks / Meilisearch
 Tools:
 
 - `show_ip`: inspect IPv4/IPv6 observations, ports, tags and dates, with requested-hostname selection.
-- `search`: use Plum's structured keyword syntax, dates and pagination.
+- `search`: use Plum's structured keyword syntax, dates and pagination. If
+  `search_help` lists `limit`, use `banner.bg:"RFB 0" limit:25` for up to
+  25 distinct IPs across all pages.
 - `token_search`: use Plum's free-text Meilisearch search.
+- `count`: count distinct matching IPs and observations in a structured Search
+  window. Use this for totals above 10,000. Large counts return a polling ID.
 - `list_tags`: discover active-rule tags in all namespaces and their query terms.
 - `list_headers`: discover collected HTTP headers and which support value searches.
 - `search_help`: retrieve current keywords, syntax, examples and limits from Plum.

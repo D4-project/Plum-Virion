@@ -8,7 +8,7 @@ import httpx
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 CALL_TIMEOUT = 60
 OPERATIONS = frozenset(
-    {"search", "token_search", "show_ip", "tags", "headers", "search_help"}
+    {"search", "count", "token_search", "show_ip", "tags", "headers", "search_help"}
 )
 
 
@@ -120,6 +120,18 @@ class PlumClient:
                         429: "Plum rate limit reached; retry later",
                         503: "Plum discovery backend unavailable or busy; retry later",
                     }
+                    if operation == "count" and status == 404:
+                        raise PlumError(
+                            "Count is unavailable; update the Plum-Island controller"
+                        )
+                    if operation == "count" and status == 410:
+                        raise PlumError(
+                            "Count expired or unavailable; start a new count"
+                        )
+                    if operation == "count" and status == 500:
+                        raise PlumError(
+                            "Count failed; start a new count or narrow the dates"
+                        )
                     if status != 200:
                         raise PlumError(
                             errors.get(

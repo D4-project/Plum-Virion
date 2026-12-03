@@ -1,5 +1,12 @@
 # Unreleased
 
+- Add `count` for distinct IP totals across a structured search window.
+  Large counts run on Island and can be polled by ID through the same MCP tool.
+
+- Advertise the structured `limit:N` keyword for controllers that support it.
+  MCP `search` can request a total number of distinct IPs across pages while its
+  numeric `limit` argument controls the size of each page.
+
 - Initial read-only stdio MCP server with structured search, token search and
   IPv4/IPv6 scan evidence, plus deployed tag/header catalogues and query help.
 - Require Plum Discovery API v1; preserve controller query and hostname scopes.

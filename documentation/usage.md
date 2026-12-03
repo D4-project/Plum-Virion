@@ -16,9 +16,16 @@ Synchronize roles in Plum-Island with:
 
 Create/use a dedicated database-authenticated Plum account. The bundled Read
 Only role includes Discovery permissions after synchronization; a custom role
-needs these permissions on `DiscoveryApi`: `can_search`, `can_token_search`,
+needs these permissions on `DiscoveryApi`: `can_search`, `can_count`, `can_token_search`,
 `can_show_ip`, `can_tags`, `can_headers`, `can_search_help`. The MCP does not use
 scanner `AGENT_KEY` credentials. No schema migration or index rebuild is needed.
+
+For an existing deployment, update Island first with `./updisland.sh` and
+restart the Island web process. Then run `git pull --ff-only origin main` in
+the Virion checkout and restart its MCP client. To verify both deployments
+and the account permission, call `count` with
+`{"query":"port:443 AND tag:proto:tls since:1 limit:1"}`.
+See [Enable count on an existing installation](https://github.com/D4-project/Plum-Island/blob/main/documentation/discovery.md#enable-count-on-an-existing-installation).
 
 ## Local setup and Codex
 
@@ -77,6 +84,7 @@ scanner execution, DNS lookups or WHOIS/PDNS enrichment is performed by Virion.
 | `list_tags` | Active-rule tags in all namespaces; optional prefix such as `lang:` | `next_offset` |
 | `list_headers` | Collected names, presence queries and optional value-query prefixes | `next_offset` |
 | `search` | Structured Plum syntax, UTC epoch dates or `since:N` | `next_cursor` |
+| `count` | Number of distinct matching IPs and observations in the same Search window | Poll with `count_id` while running |
 | `token_search` | Free-text Meilisearch ranked raw hits | `next_offset` |
 | `show_ip` | Stored IPv4/IPv6 scan evidence for the selected requested hostname | `next_offset` |
 
@@ -92,6 +100,18 @@ Example structured tool arguments:
 {"query": "(domain_requested:example.org OR port:443) AND tag:lang:php", "limit": 25}
 ```
 
+The numeric `limit` argument sets the maximum IPs returned per call (default 25,
+maximum 100). If the controller lists `limit` in `search_help.keywords`, add
+`limit:N` to the query to stop after N distinct IPs across all pages.
+For example, these arguments request up to 25 IPs in pages of up to 10.
+
+```json
+{"query": "banner.bg:\"RFB 0\" limit:25", "limit": 10}
+```
+
+The controller keeps the total cap when the page size changes. On older
+controllers, omit the query keyword until the Island update is deployed.
+
 Search uses the controller's adaptive backward `last_seen` windows. Even an
 empty page can have a continuation. Continue with just
 `{"cursor": "<next_cursor>"}` and optionally `limit` until `next_cursor` is null.
@@ -101,6 +121,15 @@ search state; keep them private. Indexing during pagination can change results.
 Dates/defaults and matching remain those of the controller. This differs from
 the full interval-overlap scope of exports; do not describe paged discovery as
 an exhaustive full-history export.
+
+For a total, call `count` with `{"query":"port:443 AND tag:proto:tls"}`. When
+the status is `running`, wait `retry_after_seconds` and call `count` with only
+`{"count_id":"<returned ID>"}`. A `done` result includes `count` (distinct IPs)
+and `matched_observations` (matching UIDs). Omit `limit:N` for the full total.
+If the query reaches an explicit limit, `limit_reached` is true and the
+observation total is null. A controller whose `search_help` advertises `count`
+and an account with `can_count` are required. Existing search tools keep working
+with older Discovery v1 controllers.
 
 Token search takes plain text, with no date filtering or substring guarantee.
 The controller forwards the query to Meilisearch. The index's ranking, matching

@@ -139,6 +139,25 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
             await self.make_client(expired).call("show_ip", {"ip": "2001:db8::1"})
         self.assertEqual(len(reads), 2)
 
+    async def test_count_explains_deployment_expiry_and_failure(self):
+        """Do not tell a caller to keep polling a failed or expired aggregate."""
+        for code, message in (
+            (404, "update"),
+            (410, "expired"),
+            (500, "start a new count"),
+        ):
+            with self.subTest(status=code):
+
+                def handler(request, status=code):
+                    if request.url.path.endswith("/login"):
+                        return httpx.Response(200, json={"access_token": "fixture"})
+                    return httpx.Response(status)
+
+                with self.assertRaisesRegex(PlumError, message):
+                    await self.make_client(handler).call(
+                        "count", {"count_id": "a" * 32}
+                    )
+
     async def test_concurrent_calls_share_login(self):
         """Prevent concurrent initial tool calls from creating a login stampede."""
         logins = []

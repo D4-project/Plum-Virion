@@ -38,6 +38,7 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
                 {
                     "show_ip",
                     "search",
+                    "count",
                     "token_search",
                     "list_tags",
                     "list_headers",
@@ -45,9 +46,15 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
                 },
             )
             self.assertTrue(all(tool.annotations.readOnlyHint for tool in tools))
+            search = next(tool for tool in tools if tool.name == "search")
+            properties = search.inputSchema["properties"]
+            self.assertIn("limit:N", properties["query"]["description"])
+            self.assertIn("this page", properties["limit"]["description"])
             cases = (
                 ("search", {"query": "port:443", "from_ts": 100}, "search"),
                 ("search", {"cursor": "cursor"}, "search"),
+                ("count", {"query": "port:443 AND tag:proto:tls"}, "count"),
+                ("count", {"count_id": "a" * 32}, "count"),
                 ("token_search", {"query": "nginx welcome"}, "token_search"),
                 (
                     "show_ip",
@@ -70,6 +77,15 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
                 {"query": "port:443", "from_date": 100},
             ):
                 self.assertTrue((await session.call_tool("search", args)).isError)
+            for args in (
+                {},
+                {"count_id": "bad"},
+                {"count_id": "a" * 32, "query": "port:443"},
+                {"query": "port:443", "limit": 1},
+            ):
+                client.call.reset_mock()
+                self.assertTrue((await session.call_tool("count", args)).isError)
+                client.call.assert_not_called()
             client.call.side_effect = PlumError("Plum permission denied")
             self.assertTrue((await session.call_tool("list_tags", {})).isError)
             client.call.side_effect = None
@@ -78,6 +94,49 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(
                     (await session.call_tool("show_ip", {"ip": "8.8.8.8"})).isError
                 )
+
+    async def test_total_ip_limit_survives_empty_window_and_page_size_change(self):
+        """Forward the keyword once and carry only the controller cursor thereafter."""
+        query = 'banner.bg:"RFB 0" limit:25'
+        ips = [f"192.0.2.{i}" for i in range(1, 26)]
+        pages = [
+            {"results": {}, "next_cursor": "older-window"},
+            {"results": dict.fromkeys(ips[:10], []), "next_cursor": "last-page"},
+            {"results": dict.fromkeys(ips[10:], []), "next_cursor": None},
+        ]
+        client = Mock(call=AsyncMock(side_effect=pages), close=AsyncMock())
+        async with create_connected_server_and_client_session(
+            create_server(client)
+        ) as session:
+            args = {"query": query, "limit": 10}
+            found = []
+            for expected, next_size in zip(pages, (10, 100, None)):
+                response = await session.call_tool("search", args)
+                self.assertFalse(response.isError, str(response))
+                client.call.assert_awaited_with("search", args)
+                page = response.structuredContent
+                self.assertEqual(page, expected)
+                found.extend(page["results"])
+                args = {"cursor": page["next_cursor"], "limit": next_size}
+            self.assertIsNone(page["next_cursor"])
+            self.assertEqual(found, ips)
+
+    async def test_count_polls_only_the_upstream_job(self):
+        """A long aggregate can finish in a later MCP call without repeating search."""
+        count_id = "1" * 32
+        args = {"query": "port:443 AND tag:proto:tls", "from_ts": 100, "to_ts": 200}
+        running = {"status": "running", "count_id": count_id, "retry_after_seconds": 5}
+        done = {"status": "done", "count": 10001, "matched_observations": 11000}
+        client = Mock(call=AsyncMock(side_effect=[running, done]), close=AsyncMock())
+        async with create_connected_server_and_client_session(
+            create_server(client)
+        ) as session:
+            response = await session.call_tool("count", args)
+            self.assertEqual(response.structuredContent, running)
+            client.call.assert_awaited_with("count", args)
+            response = await session.call_tool("count", {"count_id": count_id})
+            self.assertEqual(response.structuredContent, done)
+            client.call.assert_awaited_with("count", {"count_id": count_id})
 
     async def test_stdio_entrypoint_with_loopback_controller(self):
         """Start the real CLI from another cwd and query a disposable HTTP server."""
@@ -139,7 +198,7 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
                     async with stdio_client(params) as (read, write):
                         async with ClientSession(read, write) as session:
                             await session.initialize()
-                            self.assertEqual(len((await session.list_tools()).tools), 6)
+                            self.assertEqual(len((await session.list_tools()).tools), 7)
                             result = await session.call_tool(
                                 "show_ip", {"ip": "2001:db8::1"}
                             )
