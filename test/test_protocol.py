@@ -121,6 +121,45 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(page["next_cursor"])
             self.assertEqual(found, ips)
 
+    async def test_search_job_polling_and_validation(self):
+        """Return job states unchanged and forbid criteria on polling calls."""
+        job_id = "a" * 32
+        states = [
+            {"status": "queued", "search_id": job_id, "retry_after_seconds": 5},
+            {"status": "running", "search_id": job_id},
+            {
+                "status": "done",
+                "search_id": job_id,
+                "page": {"results": {}, "next_cursor": "next"},
+            },
+            {"status": "failed", "code": "result_too_large"},
+        ]
+        client = Mock(call=AsyncMock(side_effect=states), close=AsyncMock())
+        async with create_connected_server_and_client_session(
+            create_server(client)
+        ) as session:
+            for state in states:
+                response = await session.call_tool("search", {"search_id": job_id})
+                self.assertFalse(response.isError, str(response))
+                self.assertEqual(response.structuredContent, state)
+                client.call.assert_awaited_with("search", {"search_id": job_id})
+            client.call.reset_mock()
+            for args in (
+                {"search_id": "invalid"},
+                *(
+                    {"search_id": job_id, **extra}
+                    for extra in (
+                        {"query": "port:443"},
+                        {"cursor": "next"},
+                        {"limit": 25},
+                        {"from_ts": 1},
+                        {"to_ts": 2},
+                    )
+                ),
+            ):
+                self.assertTrue((await session.call_tool("search", args)).isError)
+            client.call.assert_not_called()
+
     async def test_count_polls_only_the_upstream_job(self):
         """A long aggregate can finish in a later MCP call without repeating search."""
         count_id = "1" * 32

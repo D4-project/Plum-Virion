@@ -1,5 +1,11 @@
 # Unreleased
 
+- Negotiate asynchronous search pages through `search_help`; poll the same MCP
+  `search` tool with `search_id`, preserving synchronous older controllers.
+  Distinguish queue saturation, busy compute slots and unavailable backends
+  through bounded, allowlisted error-code handling. Restart Virion after an
+  Island upgrade to refresh capabilities. No config/dependency changes.
+
 - Add `count` for distinct IP totals across a structured search window.
   Large counts run on Island and can be polled by ID through the same MCP tool.
 

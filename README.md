@@ -23,7 +23,11 @@ Kvrocks / Meilisearch
 Tools:
 
 - `show_ip`: inspect IPv4/IPv6 observations, ports, tags and dates, with requested-hostname selection.
-- `search`: use Plum's structured keyword syntax, dates and pagination. If
+- `search`: use Plum's structured keyword syntax, dates and pagination. Automatically
+  submits background page jobs when Island advertises `async_search`; poll with
+  only `search_id` until done, then read `page.next_cursor`. Older controllers
+  keep synchronous pages. Restart Virion after upgrading Island to refresh cached
+  capabilities. If
   `search_help` lists `limit`, use `banner.bg:"RFB 0" limit:25` for up to
   25 distinct IPs across all pages.
 - `token_search`: use Plum's free-text Meilisearch search.

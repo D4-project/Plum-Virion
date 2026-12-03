@@ -123,7 +123,12 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
         await client.call("search", {"query": query, "from_ts": 100, "to_ts": 200})
         await client.call("search_help")
         self.assertEqual(len(logins), 1)
-        self.assertEqual(json.loads(calls[1].content)["query"], query)
+        self.assertEqual(
+            json.loads(
+                next(r for r in calls if r.url.path.endswith("/search")).content
+            )["query"],
+            query,
+        )
         self.assertEqual(calls[1].headers["Authorization"], "Bearer 1")
         reads = []
 
@@ -138,6 +143,75 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(PlumError, "permission denied"):
             await self.make_client(expired).call("show_ip", {"ip": "2001:db8::1"})
         self.assertEqual(len(reads), 2)
+
+    async def test_search_capability_submission_poll_and_continuation(self):
+        """Negotiate once, never resubmit a poll, and preserve legacy requests."""
+        for supported in (False, True):
+            with self.subTest(async_search=supported):
+                requests = []
+
+                def handler(request, record=requests.append, supported=supported):
+                    if request.url.path.endswith("/login"):
+                        return httpx.Response(200, json={"access_token": "fixture"})
+                    if request.url.path.endswith("/search_help"):
+                        record("help")
+                        result = (
+                            {"async_search": {"submit": {"async": True}}}
+                            if supported
+                            else {}
+                        )
+                    else:
+                        body = json.loads(request.content)
+                        record(body)
+                        result = {"status": "running", "search_id": "a" * 32}
+                    return httpx.Response(
+                        200, json={"api_version": 1, "result": result}
+                    )
+
+                client = self.make_client(handler)
+                original = {
+                    "query": "port:443 since:1 limit:15",
+                    "limit": 15,
+                    "from_ts": 1,
+                }
+                await client.call("search", original)
+                await client.call("search", {"search_id": "a" * 32})
+                await client.call("search", {"cursor": "signed-cursor", "limit": 5})
+                extra = {"async": True} if supported else {}
+                self.assertEqual(
+                    requests,
+                    [
+                        "help",
+                        {**original, **extra},
+                        {"search_id": "a" * 32},
+                        {"cursor": "signed-cursor", "limit": 5, **extra},
+                    ],
+                )
+                self.assertNotIn("async", original)
+
+    async def test_structured_capacity_and_backend_errors(self):
+        """Use allowlisted error codes without exposing backend messages."""
+        for status, code, message in (
+            (429, "queue_full", "queue full"),
+            (503, "discovery_busy", "slots busy"),
+            (503, "backend_unavailable", "retain the search_id"),
+            (410, "search_expired", "Search job expired"),
+            (503, "unknown", "unavailable or busy"),
+        ):
+            with self.subTest(code=code):
+
+                def handler(request, status=status, code=code):
+                    if request.url.path.endswith("/login"):
+                        return httpx.Response(200, json={"access_token": "fixture"})
+                    return httpx.Response(
+                        status, json={"code": code, "message": "test-secret"}
+                    )
+
+                with self.assertRaisesRegex(PlumError, message) as error:
+                    await self.make_client(handler).call(
+                        "search", {"search_id": "a" * 32}
+                    )
+                self.assertNotIn("test-secret", str(error.exception))
 
     async def test_count_explains_deployment_expiry_and_failure(self):
         """Do not tell a caller to keep polling a failed or expired aggregate."""

@@ -122,6 +122,35 @@ Dates/defaults and matching remain those of the controller. This differs from
 the full interval-overlap scope of exports; do not describe paged discovery as
 an exhaustive full-history export.
 
+When Island's `search_help` advertises `async_search`, Virion automatically
+adds `"async": true` to initial and cursor submissions. One MCP tool remains:
+
+```json
+{"query":"port:443 AND tag:proto:tls since:1 limit:15","limit":15}
+```
+
+Keep the returned `search_id`. While `status` is `queued` or `running`, wait
+`retry_after_seconds`, then call `search` with only:
+
+```json
+{"search_id":"<returned ID>"}
+```
+
+On `done`, read `page`, including `page.next_cursor`. Submit that cursor through
+`search` to start the next page job; continue even after an empty completed page.
+A `failed` status is terminal. An expired job requires a new submission. Polls
+never resubmit work. A transient backend polling error should be retried with
+the same ID. Repeating submission creates another job.
+
+Virion distinguishes `queue_full`, `discovery_busy` and `backend_unavailable`
+using Island's structured error codes, without exposing raw backend messages.
+Legacy controllers retain the generic error when no recognized code is present.
+Capabilities are cached for the stdio process; restart Virion after upgrading
+Island. Each HTTP call still has a 60-second budget, but polling spans longer
+jobs without holding an MCP call open. No configuration or dependency changes
+are needed. Island can be deployed first; rolling back Virion restores synchronous
+search, and accepted jobs remain subject to Island's expiry rules.
+
 For a total, call `count` with `{"query":"port:443 AND tag:proto:tls"}`. When
 the status is `running`, wait `retry_after_seconds` and call `count` with only
 `{"count_id":"<returned ID>"}`. A `done` result includes `count` (distinct IPs)
